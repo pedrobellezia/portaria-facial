@@ -1,0 +1,14 @@
+node_modules
+dist
+.vercel
+*.local
+
+# Nunca versionar rostos nem bases faciais (exigência do trabalho)
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+moradores-*.json
+fotos/
+*.tsbuildinfo
