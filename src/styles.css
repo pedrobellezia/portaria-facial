@@ -365,18 +365,18 @@ input:focus-visible {
   margin-bottom: 0.25rem;
   overflow-wrap: anywhere;
 }
-.status-granted {
+.status-residents {
   background: var(--ok-soft);
   border-color: #bfdcc8;
 }
-.status-granted .status-title {
+.status-residents .status-title {
   color: var(--ok);
 }
-.status-denied {
+.status-stranger {
   background: var(--bad-soft);
   border-color: #efc4bf;
 }
-.status-denied .status-title {
+.status-stranger .status-title {
   color: var(--bad);
 }
 
@@ -501,4 +501,30 @@ td {
   .door-frame {
     transition: none;
   }
+}
+
+/* Contagem regressiva do cadastro */
+.countdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0.75rem 1rem;
+  background: rgba(255, 255, 255, 0.92);
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.countdown-prompt {
+  margin: 0;
+  font-weight: 600;
+}
+.countdown-num {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1;
+  min-width: 1.5ch;
+  text-align: right;
 }

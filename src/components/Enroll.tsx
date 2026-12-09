@@ -22,6 +22,8 @@ const PROMPTS = [
   "Levante um pouco o queixo",
   "Olhe de frente novamente",
 ];
+/** Segundos para a pessoa se posicionar antes de cada amostra. */
+const COUNTDOWN = 3;
 /** Amostras quase idênticas não acrescentam informação. */
 const MIN_DIVERSITY = 0.04;
 /** Acima disso, provavelmente outra pessoa entrou na frente. */
@@ -31,7 +33,10 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
   const [name, setName] = useState("");
   const [consent, setConsent] = useState(false);
   const [samples, setSamples] = useState<number[][]>(() => (seed ? [Array.from(seed)] : []));
-  const [capturing, setCapturing] = useState(false);
+  /** idle: parado · countdown: pessoa se posicionando · seeking: esperando um quadro bom. */
+  const [phase, setPhase] = useState<"idle" | "countdown" | "seeking">("idle");
+  const [count, setCount] = useState(COUNTDOWN);
+  const capturing = phase !== "idle";
   const [hint, setHint] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<Person | null>(null);
   const [saving, setSaving] = useState(false);
@@ -54,9 +59,26 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
     return null;
   }
 
-  // Captura automática: aceita uma amostra quando há um único rosto bem enquadrado.
+  function startCountdown() {
+    setHint(null);
+    setCount(COUNTDOWN);
+    setPhase("countdown");
+  }
+
+  // Contagem regressiva antes de cada pose.
   useEffect(() => {
-    if (!capturing || !ready) return;
+    if (phase !== "countdown") return;
+    if (count <= 0) {
+      setPhase("seeking");
+      return;
+    }
+    const t = window.setTimeout(() => setCount((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [phase, count]);
+
+  // Fim da contagem: guarda o primeiro quadro com um único rosto bem enquadrado.
+  useEffect(() => {
+    if (phase !== "seeking" || !ready) return;
     let stopped = false;
     let timer = 0;
 
@@ -86,13 +108,14 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
             const next = [...samplesRef.current, Array.from(faces[0].descriptor)];
             samplesRef.current = next;
             setSamples(next);
-            setHint(null);
+            canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
             if (next.length >= TARGET) {
-              setCapturing(false);
-              canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
-              return;
+              setHint(null);
+              setPhase("idle");
+            } else {
+              startCountdown();
             }
-            wait = 900; // tempo para a pessoa mudar de posição
+            return;
           }
         }
       } catch (e) {
@@ -106,7 +129,7 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
       stopped = true;
       clearTimeout(timer);
     };
-  }, [capturing, ready, mirrored, videoRef]);
+  }, [phase, ready, mirrored, videoRef]);
 
   async function addFromFiles(files: FileList) {
     setError(null);
@@ -138,6 +161,7 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
   function resetSamples() {
     setSamples([]);
     samplesRef.current = [];
+    setPhase("idle");
     setDuplicate(null);
   }
 
@@ -185,10 +209,22 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
           <canvas ref={canvasRef} />
           {!ready && !camError && <p className="stage-msg">Abrindo câmera…</p>}
           {camError && <p className="stage-msg">{camError}</p>}
+          {phase === "countdown" && (
+            <div className="countdown" aria-live="assertive">
+              <p className="countdown-prompt">{prompt}</p>
+              <p className="countdown-num mono">{count}</p>
+            </div>
+          )}
         </div>
         <div className="stage-bar">
           <span className={capturing ? "" : "muted"}>
-            {capturing ? hint ?? prompt : samples.length >= TARGET ? "Amostras completas." : prompt}
+            {phase === "seeking"
+              ? (hint ?? `${prompt}: segure a posição`)
+              : phase === "countdown"
+                ? `Amostra ${samples.length + 1} de ${TARGET}`
+                : samples.length >= TARGET
+                  ? "Amostras completas."
+                  : `Próxima pose: ${prompt.toLowerCase()}`}
           </span>
           <div className="row">
             <button className="btn" onClick={flip} disabled={!!camError}>
@@ -233,7 +269,7 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
             {samples.length < TARGET && (
               <button
                 className={capturing ? "btn" : "btn btn-primary"}
-                onClick={() => setCapturing((c) => !c)}
+                onClick={() => (capturing ? setPhase("idle") : startCountdown())}
                 disabled={!ready}
               >
                 {capturing ? "Pausar captura" : samples.length ? "Continuar captura" : "Iniciar captura"}

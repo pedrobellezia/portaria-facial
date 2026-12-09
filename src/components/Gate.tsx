@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { detectFaces, loadImageFromFile, type DetectedFace } from "../lib/face";
-import { match, confidenceLabel, type MatchResult, type MatchSettings, type Person } from "../lib/matcher";
+import { match, confidenceLabel, type MatchSettings, type Person } from "../lib/matcher";
+import { classifyScene, sceneKey, type Scene } from "../lib/scene";
 import { drawOverlays, type Overlay } from "../lib/draw";
 import { useCamera } from "../hooks/useCamera";
 import { Door } from "./Door";
@@ -11,24 +12,13 @@ type Props = {
   onEnroll: (seed: Float32Array) => void;
 };
 
-/** Estado da porta depois de estabilizado. */
-type Decision =
-  | { kind: "idle" }
-  | { kind: "granted"; person: Person; distance: number }
-  | { kind: "denied"; descriptor: Float32Array; reason: UnknownReason };
-
-type UnknownReason = Extract<MatchResult, { status: "unknown" }>["reason"];
-
-type LogEntry = { id: number; time: Date; name: string | null; granted: boolean };
+type LogEntry = { id: number; time: Date; names: string[] | null; granted: boolean };
 
 const INTERVAL_MS = 250;
+/** Mesma leitura em quadros seguidos antes de mexer na porta (~0,75 s). */
 const STABLE_FRAMES = 3;
-const AUTO_CLOSE_MS = 4000;
-
-function primaryFace(faces: DetectedFace[]): DetectedFace | null {
-  if (faces.length === 0) return null;
-  return faces.reduce((a, b) => (b.box.width * b.box.height > a.box.width * a.box.height ? b : a));
-}
+/** Depois de um desconhecido sair, espera isso antes de reabrir. */
+const REOPEN_MS = 4000;
 
 function overlaysFor(faces: DetectedFace[], people: Person[], settings: MatchSettings): Overlay[] {
   return faces.map((f) => {
@@ -39,66 +29,77 @@ function overlaysFor(faces: DetectedFace[], people: Person[], settings: MatchSet
   });
 }
 
+/**
+ * A porta fica aberta por padrão e fecha se houver qualquer rosto não reconhecido.
+ * Quando o desconhecido sai, ela só reabre depois de REOPEN_MS.
+ */
 export function Gate({ people, settings, onEnroll }: Props) {
   const [still, setStill] = useState<HTMLImageElement | null>(null);
   const { videoRef, ready, error, mirrored, flip } = useCamera(still === null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const [decision, setDecision] = useState<Decision>({ kind: "idle" });
+  const [scene, setScene] = useState<Scene>({ kind: "empty" });
+  const [reopening, setReopening] = useState(false);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [faceCount, setFaceCount] = useState(0);
   const [stillError, setStillError] = useState<string | null>(null);
 
-  // Mantém valores atuais acessíveis ao laço sem reiniciá-lo.
+  // Valores atuais acessíveis ao laço sem reiniciá-lo.
   const peopleRef = useRef(people);
   const settingsRef = useRef(settings);
   peopleRef.current = people;
   settingsRef.current = settings;
 
-  const streak = useRef<{ key: string; count: number }>({ key: "", count: 0 });
-  const committedKey = useRef("idle");
-  const closeTimer = useRef<number | null>(null);
+  const streak = useRef({ key: "", count: 0 });
+  const shownKey = useRef("empty");
+  const latest = useRef<Scene>({ kind: "empty" });
+  const reopenTimer = useRef<number | null>(null);
   const logId = useRef(0);
 
-  function addLog(name: string | null, granted: boolean) {
-    setLog((prev) => [{ id: ++logId.current, time: new Date(), name, granted }, ...prev].slice(0, 30));
+  function addLog(names: string[] | null, granted: boolean) {
+    setLog((prev) => [{ id: ++logId.current, time: new Date(), names, granted }, ...prev].slice(0, 30));
   }
 
-  function clearCloseTimer() {
-    if (closeTimer.current !== null) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
+  function cancelReopen() {
+    if (reopenTimer.current !== null) {
+      clearTimeout(reopenTimer.current);
+      reopenTimer.current = null;
     }
+    setReopening(false);
   }
 
-  /** Aplica uma decisão já estável e registra a mudança. */
-  function commit(face: DetectedFace | null, result: MatchResult | null) {
-    const key = !face || !result ? "none" : result.status === "match" ? `ok:${result.person.id}` : "unknown";
-    if (key === committedKey.current) return;
+  /** Mostra a cena e registra no histórico quando muda quem está na porta. */
+  function show(next: Scene) {
+    const key = sceneKey(next);
+    if (key === shownKey.current) return;
+    shownKey.current = key;
+    setScene(next);
+    if (next.kind === "stranger") addLog(null, false);
+    if (next.kind === "residents") addLog(next.residents.map((r) => r.person.name), true);
+  }
 
-    if (key === "none") {
-      // Ninguém na frente: fecha depois de alguns segundos.
-      if (closeTimer.current === null) {
-        closeTimer.current = window.setTimeout(() => {
-          closeTimer.current = null;
-          committedKey.current = "idle";
-          setDecision({ kind: "idle" });
-        }, AUTO_CLOSE_MS);
-      }
-      committedKey.current = "none";
+  /** Recebe uma cena já estável e decide o que fazer com a porta. */
+  function commit(next: Scene, immediate = false) {
+    latest.current = next;
+    if (next.kind === "stranger") {
+      cancelReopen();
+      show(next);
       return;
     }
-
-    clearCloseTimer();
-    committedKey.current = key;
-    if (result!.status === "match") {
-      setDecision({ kind: "granted", person: result!.person, distance: result!.distance });
-      addLog(result!.person.name, true);
-    } else {
-      setDecision({ kind: "denied", descriptor: face!.descriptor, reason: result!.reason });
-      addLog(null, false);
+    if (shownKey.current === "stranger" && !immediate) {
+      // Porta fechada por desconhecido: reabre só depois do intervalo.
+      if (reopenTimer.current === null) {
+        setReopening(true);
+        reopenTimer.current = window.setTimeout(() => {
+          reopenTimer.current = null;
+          setReopening(false);
+          show(latest.current);
+        }, REOPEN_MS);
+      }
+      return;
     }
+    show(next);
   }
 
   // Laço de reconhecimento ao vivo.
@@ -110,7 +111,8 @@ export function Gate({ people, settings, onEnroll }: Props) {
     const tick = async () => {
       const video = videoRef.current;
       const canvas = canvasRef.current;
-      if (stopped || !video || !canvas || video.readyState < 2) {
+      if (stopped) return;
+      if (!video || !canvas || video.readyState < 2) {
         timer = window.setTimeout(tick, INTERVAL_MS);
         return;
       }
@@ -123,16 +125,14 @@ export function Gate({ people, settings, onEnroll }: Props) {
         drawOverlays(canvas, video.videoWidth, video.videoHeight, overlaysFor(faces, people, settings), mirrored);
         setFaceCount(faces.length);
 
-        const face = primaryFace(faces);
-        const result = face ? match(face.descriptor, people, settings) : null;
-        const key = !result ? "none" : result.status === "match" ? `ok:${result.person.id}` : "unknown";
+        const next = classifyScene(faces.map((f) => f.descriptor), people, settings);
+        const key = sceneKey(next);
         streak.current = key === streak.current.key ? { key, count: streak.current.count + 1 } : { key, count: 1 };
-        if (streak.current.count >= STABLE_FRAMES) commit(face, result);
+        if (streak.current.count >= STABLE_FRAMES) commit(next);
       } catch (e) {
         console.error(e);
       }
-      const elapsed = performance.now() - started;
-      timer = window.setTimeout(tick, Math.max(0, INTERVAL_MS - elapsed));
+      timer = window.setTimeout(tick, Math.max(0, INTERVAL_MS - (performance.now() - started)));
     };
     tick();
 
@@ -142,28 +142,28 @@ export function Gate({ people, settings, onEnroll }: Props) {
     };
   }, [still, ready, mirrored]);
 
-  useEffect(() => clearCloseTimer, []);
+  useEffect(() => cancelReopen, []);
+
+  function resetState() {
+    cancelReopen();
+    streak.current = { key: "", count: 0 };
+    shownKey.current = "empty";
+    latest.current = { kind: "empty" };
+    setScene({ kind: "empty" });
+  }
 
   async function analyzeFile(file: File) {
     setStillError(null);
     try {
       const img = await loadImageFromFile(file);
-      clearCloseTimer();
-      committedKey.current = "photo";
-      streak.current = { key: "", count: 0 };
+      resetState();
       setStill(img);
       const faces = await detectFaces(img);
       const canvas = canvasRef.current;
       if (canvas) drawOverlays(canvas, img.naturalWidth, img.naturalHeight, overlaysFor(faces, people, settings), false);
       setFaceCount(faces.length);
-      const face = primaryFace(faces);
-      if (!face) {
-        setDecision({ kind: "idle" });
-        setStillError("Nenhum rosto encontrado na foto.");
-        return;
-      }
-      committedKey.current = "photo-pending";
-      commit(face, match(face.descriptor, people, settings));
+      if (faces.length === 0) setStillError("Nenhum rosto encontrado na foto.");
+      commit(classifyScene(faces.map((f) => f.descriptor), people, settings), true);
     } catch (e) {
       setStillError(e instanceof Error ? e.message : "Falha ao analisar a foto.");
     }
@@ -172,22 +172,18 @@ export function Gate({ people, settings, onEnroll }: Props) {
   function backToCamera() {
     setStill(null);
     setStillError(null);
-    setDecision({ kind: "idle" });
-    committedKey.current = "idle";
-    canvasRef.current?.getContext("2d")?.clearRect(0, 0, 99999, 99999);
+    resetState();
+    const c = canvasRef.current;
+    c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
   }
 
-  const open = decision.kind === "granted";
+  const open = scene.kind !== "stranger";
 
   return (
     <div className="gate">
       <section className="stage-col">
         <div className={`stage${mirrored && !still ? " mirrored" : ""}`}>
-          {still ? (
-            <img src={still.src} alt="Foto enviada para análise" />
-          ) : (
-            <video ref={videoRef} playsInline muted />
-          )}
+          {still ? <img src={still.src} alt="Foto enviada para análise" /> : <video ref={videoRef} playsInline muted />}
           <canvas ref={canvasRef} />
           {!still && !ready && !error && <p className="stage-msg">Abrindo câmera…</p>}
           {!still && error && <p className="stage-msg">{error}</p>}
@@ -195,7 +191,7 @@ export function Gate({ people, settings, onEnroll }: Props) {
         <div className="stage-bar">
           <span className="muted">
             {still
-              ? stillError ?? `${faceCount} rosto(s) na foto`
+              ? (stillError ?? `${faceCount} rosto(s) na foto`)
               : ready
                 ? `${faceCount} rosto(s) em frente à câmera`
                 : "Câmera desligada"}
@@ -231,35 +227,36 @@ export function Gate({ people, settings, onEnroll }: Props) {
       <aside className="panel">
         <Door open={open} />
 
-        <div className={`status status-${decision.kind}`} role="status" aria-live="polite">
-          {decision.kind === "idle" && (
+        <div className={`status status-${scene.kind}`} role="status" aria-live="polite">
+          {scene.kind === "empty" && (
+            <>
+              <p className="status-title">Porta aberta</p>
+              <p className="muted">Ninguém em frente à câmera.</p>
+            </>
+          )}
+          {scene.kind === "residents" && (
+            <>
+              <p className="status-title">Porta aberta</p>
+              {scene.residents.map((r) => (
+                <div key={r.person.id}>
+                  <p className="status-name">{r.person.name}</p>
+                  <p className="muted mono">
+                    distância {r.distance.toFixed(3)} · confiança {confidenceLabel(r.distance, settings)}
+                  </p>
+                </div>
+              ))}
+            </>
+          )}
+          {scene.kind === "stranger" && (
             <>
               <p className="status-title">Porta fechada</p>
-              <p className="muted">
-                {people.length === 0
-                  ? "Nenhum morador cadastrado ainda."
-                  : "Aproxime o rosto da câmera para entrar."}
-              </p>
-            </>
-          )}
-          {decision.kind === "granted" && (
-            <>
-              <p className="status-title">Acesso liberado</p>
-              <p className="status-name">{decision.person.name}</p>
-              <p className="muted mono">
-                distância {decision.distance.toFixed(3)} · confiança {confidenceLabel(decision.distance, settings)}
-              </p>
-            </>
-          )}
-          {decision.kind === "denied" && (
-            <>
-              <p className="status-title">Acesso negado</p>
               <p>
-                {decision.reason === "ambiguous"
-                  ? "O rosto ficou parecido com mais de um morador. Tente de novo, de frente e com boa luz."
-                  : "Rosto não reconhecido. A porta foi fechada."}
+                {scene.reason === "ambiguous"
+                  ? "Um rosto ficou parecido com mais de um morador. Tente de novo, de frente e com boa luz."
+                  : "Há um rosto não reconhecido em frente à câmera."}
               </p>
-              <button className="btn btn-primary" onClick={() => onEnroll(decision.descriptor)}>
+              {reopening && <p className="muted small">Reabrindo em alguns segundos…</p>}
+              <button className="btn btn-primary" onClick={() => onEnroll(Float32Array.from(scene.descriptor))}>
                 Cadastrar esta pessoa
               </button>
             </>
@@ -267,16 +264,16 @@ export function Gate({ people, settings, onEnroll }: Props) {
         </div>
 
         <div className="log">
-          <h2>Registro de acessos</h2>
+          <h2>Registro</h2>
           {log.length === 0 ? (
-            <p className="muted">Nenhuma tentativa nesta sessão.</p>
+            <p className="muted">Nenhum rosto visto nesta sessão.</p>
           ) : (
             <ol>
               {log.map((e) => (
                 <li key={e.id}>
                   <span className="mono muted">{e.time.toLocaleTimeString("pt-BR")}</span>
-                  <span className="log-name">{e.name ?? "Desconhecido"}</span>
-                  <span className={e.granted ? "tag tag-ok" : "tag tag-bad"}>{e.granted ? "liberado" : "negado"}</span>
+                  <span className="log-name">{e.names ? e.names.join(", ") : "Desconhecido"}</span>
+                  <span className={e.granted ? "tag tag-ok" : "tag tag-bad"}>{e.granted ? "aberta" : "fechada"}</span>
                 </li>
               ))}
             </ol>
