@@ -100,7 +100,7 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
         if (faces.length === 0) setHint("Nenhum rosto visível.");
         else if (faces.length > 1) setHint("Deixe apenas uma pessoa em frente à câmera.");
         else if (faces[0].box.width < w * 0.18) setHint("Aproxime-se um pouco da câmera.");
-        else if (faces[0].score < 0.8) setHint("Melhore a iluminação do rosto.");
+        else if (faces[0].score < 0.6) setHint("Melhore a iluminação do rosto.");
         else {
           const problem = checkSample(faces[0].descriptor, samplesRef.current);
           if (problem) setHint(problem);
@@ -138,7 +138,7 @@ export function Enroll({ people, settings, seed, onSave, onAddSamples, onDone }:
     for (const file of Array.from(files)) {
       try {
         const img = await loadImageFromFile(file);
-        const faces = await detectFaces(img);
+        const faces = await detectFaces(img, "accurate");
         if (faces.length !== 1) {
           problems.push(`${file.name}: ${faces.length === 0 ? "nenhum rosto" : "mais de um rosto"}.`);
           continue;

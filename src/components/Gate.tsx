@@ -14,7 +14,9 @@ type Props = {
 
 type LogEntry = { id: number; time: Date; names: string[] | null; granted: boolean };
 
-const INTERVAL_MS = 250;
+const INTERVAL_MS = 200;
+/** Pausa mínima entre leituras, para o navegador desenhar o vídeo sem travar. */
+const MIN_GAP_MS = 100;
 /** Depois de um desconhecido sair, espera isso antes de reabrir. */
 const REOPEN_MS = 4000;
 
@@ -130,7 +132,7 @@ export function Gate({ people, settings, onEnroll }: Props) {
       } catch (e) {
         console.error(e);
       }
-      timer = window.setTimeout(tick, Math.max(0, INTERVAL_MS - (performance.now() - started)));
+      timer = window.setTimeout(tick, Math.max(MIN_GAP_MS, INTERVAL_MS - (performance.now() - started)));
     };
     tick();
 
@@ -156,7 +158,7 @@ export function Gate({ people, settings, onEnroll }: Props) {
       const img = await loadImageFromFile(file);
       resetState();
       setStill(img);
-      const faces = await detectFaces(img);
+      const faces = await detectFaces(img, "accurate");
       const canvas = canvasRef.current;
       if (canvas) drawOverlays(canvas, img.naturalWidth, img.naturalHeight, overlaysFor(faces, people, settings), false);
       setFaceCount(faces.length);

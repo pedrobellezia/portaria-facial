@@ -14,9 +14,21 @@ export function loadModels(): Promise<void> {
       await (faceapi.tf as unknown as { ready: () => Promise<void> }).ready();
       await Promise.all([
         faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
       ]);
+      // Primeira execução compila os shaders da GPU: faz agora, na tela de carregamento,
+      // em vez de travar a câmera na primeira leitura.
+      const warm = document.createElement("canvas");
+      warm.width = 640;
+      warm.height = 480;
+      warm.getContext("2d")?.fillRect(0, 0, 640, 480);
+      await detectFaces(warm, "fast");
+      const crop = document.createElement("canvas");
+      crop.width = crop.height = 150;
+      await faceapi.nets.faceLandmark68Net.detectLandmarks(crop);
+      await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
     })().catch((e) => {
       loading = null;
       throw e;
@@ -25,12 +37,18 @@ export function loadModels(): Promise<void> {
   return loading;
 }
 
-const detectorOptions = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 });
+/** Preciso e pesado: usado em fotos enviadas. */
+const accurate = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 });
+/** Leve: usado na câmera ao vivo, onde a velocidade importa mais. */
+const fast = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
 
-/** Detecta todos os rostos e devolve caixa + descritor de 128 dimensões. */
-export async function detectFaces(input: FaceInput): Promise<DetectedFace[]> {
+/**
+ * Detecta todos os rostos e devolve caixa + descritor de 128 dimensões.
+ * "fast" para vídeo ao vivo, "accurate" para fotos.
+ */
+export async function detectFaces(input: FaceInput, mode: "fast" | "accurate" = "fast"): Promise<DetectedFace[]> {
   const results = await faceapi
-    .detectAllFaces(input, detectorOptions)
+    .detectAllFaces(input, mode === "fast" ? fast : accurate)
     .withFaceLandmarks()
     .withFaceDescriptors();
   return results.map((r) => ({
