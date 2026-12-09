@@ -5,6 +5,8 @@ import { loadPeople, loadSettings, savePeople, saveSettings } from "./lib/store"
 import { Gate } from "./components/Gate";
 import { Enroll } from "./components/Enroll";
 import { Residents } from "./components/Residents";
+import { Login } from "./components/Login";
+import { isLoggedIn, logout } from "./lib/auth";
 
 type Tab = "portaria" | "cadastro" | "moradores";
 
@@ -22,6 +24,7 @@ export default function App() {
   const [settings, setSettings] = useState<MatchSettings>(DEFAULT_SETTINGS);
   const [seed, setSeed] = useState<Float32Array | null>(null);
   const [enrollKey, setEnrollKey] = useState(0);
+  const [moderator, setModerator] = useState(isLoggedIn);
 
   useEffect(() => {
     Promise.all([loadModels(), loadPeople(), loadSettings()])
@@ -64,9 +67,20 @@ export default function App() {
               onClick={() => (t.id === "cadastro" ? goEnroll(null) : setTab(t.id))}
             >
               {t.label}
-              {t.id === "moradores" && status === "ready" && <span className="count">{people.length}</span>}
+              {t.id === "moradores" && status === "ready" && moderator && <span className="count">{people.length}</span>}
             </button>
           ))}
+          {moderator && (
+            <button
+              className="tab"
+              onClick={() => {
+                logout();
+                setModerator(false);
+              }}
+            >
+              Sair
+            </button>
+          )}
         </nav>
       </header>
 
@@ -105,16 +119,13 @@ export default function App() {
             }}
           />
         )}
-        {status === "ready" && tab === "moradores" && (
+        {status === "ready" && tab === "moradores" && !moderator && <Login onSuccess={() => setModerator(true)} />}
+        {status === "ready" && tab === "moradores" && moderator && (
           <Residents
             people={people}
             settings={settings}
             onRemove={(id) => updatePeople(people.filter((p) => p.id !== id))}
             onClear={() => updatePeople([])}
-            onImport={(incoming) => {
-              const ids = new Set(people.map((p) => p.id));
-              return updatePeople([...people, ...incoming.filter((p) => !ids.has(p.id))]);
-            }}
             onSettings={async (s) => {
               setSettings(s);
               await saveSettings(s);

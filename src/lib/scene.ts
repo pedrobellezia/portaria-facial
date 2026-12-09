@@ -36,3 +36,20 @@ export function classifyScene(
   }
   return { kind: "residents", residents };
 }
+
+/** Quantas leituras recentes são consideradas para decidir a porta. */
+export const WINDOW = 3;
+
+/**
+ * Decide a cena a partir das últimas leituras (mais recente no fim).
+ * Fechar tem prioridade: basta o desconhecido aparecer em 2 das últimas 3,
+ * mesmo que o rosto tenha sumido num quadro. Abrir exige 3 leituras iguais.
+ */
+export function decide(history: Scene[]): Scene | null {
+  const recent = history.slice(-WINDOW);
+  const strangers = recent.filter((s) => s.kind === "stranger");
+  if (strangers.length >= 2) return strangers[strangers.length - 1];
+  if (recent.length < WINDOW) return null;
+  const key = sceneKey(recent[0]);
+  return recent.every((s) => sceneKey(s) === key) ? recent[recent.length - 1] : null;
+}

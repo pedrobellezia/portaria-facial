@@ -528,3 +528,16 @@ td {
   min-width: 1.5ch;
   text-align: right;
 }
+
+/* Login do moderador */
+.login {
+  max-width: 360px;
+  margin: 2rem auto;
+}
+.field input[type="email"],
+.field input[type="password"] {
+  font: inherit;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #cfcfcf;
+  border-radius: var(--radius);
+}

@@ -11,7 +11,7 @@ Acesse em: https://portaria-facial.vercel.app
 - Cadastro de pessoas pedindo apenas o **nome** e 5 amostras do rosto.
 - Reconhecimento em tempo real pela câmera, mostrando o nome de quem foi reconhecido.
 - Aviso de rosto não reconhecido, com botão para fazer um novo cadastro.
-- Lista de moradores, com opção de excluir, exportar e importar.
+- Área do moderador para ver e excluir moradores.
 
 ---
 
@@ -61,7 +61,13 @@ Acesse em: https://portaria-facial.vercel.app
 
 1. Na aba **Cadastrar morador**, digite o nome, clique em **Iniciar captura** e siga as poses pedidas na tela.
 2. Na aba **Portaria**, fique em frente à câmera. Se o rosto for reconhecido, o nome aparece e a porta continua aberta. Se não for, a porta fecha e aparece o botão **Cadastrar esta pessoa**.
-3. Na aba **Moradores**, é possível excluir cadastros, exportar e importar a base e ajustar o rigor do reconhecimento.
+3. Na aba **Moradores**, o moderador entra com login e pode excluir cadastros e ajustar o rigor do reconhecimento.
+
+> [!NOTE]
+> Existe apenas um moderador e não é possível cadastrar outros.
+>
+> - **E-mail:** `admin@gmail.com`
+> - **Senha:** `admin`
 
 ---
 
@@ -70,4 +76,4 @@ Acesse em: https://portaria-facial.vercel.app
 Nenhuma foto é salva. O sistema guarda apenas o nome e os vetores numéricos do rosto, no navegador de quem fez o cadastro.
 
 > [!NOTE]
-> Use apenas imagens de pessoas que autorizaram o uso e não envie fotos ou arquivos exportados (`moradores-*.json`) para o repositório.
+> Use apenas imagens de pessoas que autorizaram o uso e não envie fotos para o repositório.

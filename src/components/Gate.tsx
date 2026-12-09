@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { detectFaces, loadImageFromFile, type DetectedFace } from "../lib/face";
 import { match, confidenceLabel, type MatchSettings, type Person } from "../lib/matcher";
-import { classifyScene, sceneKey, type Scene } from "../lib/scene";
+import { classifyScene, decide, sceneKey, WINDOW, type Scene } from "../lib/scene";
 import { drawOverlays, type Overlay } from "../lib/draw";
 import { useCamera } from "../hooks/useCamera";
 import { Door } from "./Door";
@@ -15,8 +15,6 @@ type Props = {
 type LogEntry = { id: number; time: Date; names: string[] | null; granted: boolean };
 
 const INTERVAL_MS = 250;
-/** Mesma leitura em quadros seguidos antes de mexer na porta (~0,75 s). */
-const STABLE_FRAMES = 3;
 /** Depois de um desconhecido sair, espera isso antes de reabrir. */
 const REOPEN_MS = 4000;
 
@@ -51,7 +49,7 @@ export function Gate({ people, settings, onEnroll }: Props) {
   peopleRef.current = people;
   settingsRef.current = settings;
 
-  const streak = useRef({ key: "", count: 0 });
+  const history = useRef<Scene[]>([]);
   const shownKey = useRef("empty");
   const latest = useRef<Scene>({ kind: "empty" });
   const reopenTimer = useRef<number | null>(null);
@@ -126,9 +124,9 @@ export function Gate({ people, settings, onEnroll }: Props) {
         setFaceCount(faces.length);
 
         const next = classifyScene(faces.map((f) => f.descriptor), people, settings);
-        const key = sceneKey(next);
-        streak.current = key === streak.current.key ? { key, count: streak.current.count + 1 } : { key, count: 1 };
-        if (streak.current.count >= STABLE_FRAMES) commit(next);
+        history.current = [...history.current, next].slice(-WINDOW);
+        const decided = decide(history.current);
+        if (decided) commit(decided);
       } catch (e) {
         console.error(e);
       }
@@ -146,7 +144,7 @@ export function Gate({ people, settings, onEnroll }: Props) {
 
   function resetState() {
     cancelReopen();
-    streak.current = { key: "", count: 0 };
+    history.current = [];
     shownKey.current = "empty";
     latest.current = { kind: "empty" };
     setScene({ kind: "empty" });

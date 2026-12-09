@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyScene, sceneKey } from "./scene";
+import { classifyScene, decide, sceneKey } from "./scene";
 import type { Person } from "./matcher";
 
 function vec(i: number, v = 1): number[] {
@@ -32,5 +32,24 @@ describe("classifyScene", () => {
     const a = classifyScene([vec(0), vec(1)], people, settings);
     const b = classifyScene([vec(1), vec(0)], people, settings);
     expect(sceneKey(a)).toBe(sceneKey(b));
+  });
+});
+
+describe("decide", () => {
+  const empty = { kind: "empty" } as const;
+  const stranger = classifyScene([vec(7)], people, settings);
+  const anaScene = classifyScene([vec(0)], people, settings);
+
+  it("fecha com 2 leituras de desconhecido mesmo com um quadro vazio no meio", () => {
+    expect(decide([stranger, empty, stranger])?.kind).toBe("stranger");
+  });
+
+  it("uma leitura isolada de desconhecido não fecha", () => {
+    expect(decide([anaScene, stranger, anaScene])).toBeNull();
+  });
+
+  it("libera só com 3 leituras iguais", () => {
+    expect(decide([anaScene, anaScene])).toBeNull();
+    expect(decide([anaScene, anaScene, anaScene])?.kind).toBe("residents");
   });
 });
